@@ -1,0 +1,4 @@
+data/
+.venv/
+*.parquet
+.idea/workspace.xml
