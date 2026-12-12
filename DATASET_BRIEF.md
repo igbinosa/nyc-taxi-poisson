@@ -4,23 +4,32 @@
 
 Predict how many taxi pickups will happen in each NYC neighborhood **in the next hour**, using only what we know up to now.
 
-## What's in the file
+## What's in the files
 
 NYC's Taxi & Limousine Commission (TLC) splits the city into **263 neighborhoods called taxi zones** (e.g. Midtown Center, JFK Airport). Every trip record says which zone it started and ended in.
 
 The file has **one row per zone per hour**. Each row answers: "How many pickups happened in this zone during this hour, and what did we know right before it?"
 
-- Right now: **January 2023** (263 zones x 744 hours = 195,672 rows)
-- Coming soon: **all of 2023-2024**, same columns, so code written on January works unchanged
+There are two files, one per year, with identical columns:
+
+| File | Rows | Use it for |
+|---|---|---|
+| `panel_2023-01_2023-12.parquet` | 2,303,880 (263 zones x 8,760 hours) | Training and the 5 cross-validation folds |
+| `panel_2024-01_2024-12.parquet` | 2,310,192 (263 zones x 8,784 hours, leap year) | The final test, once, at the very end |
+
+The 2024 file's lags reach back into December 2023, so its first hours are as complete as any other.
 
 ## How to open it
 
-It's a `.parquet` file (a compact table format). Don't open it in a text editor. Load it in Python:
+They're `.parquet` files (a compact table format), about 280 MB each. Don't open them in a text editor. Load them in Python:
 
 ```python
 import pandas as pd
-df = pd.read_parquet("panel_2023-01_2023-01.parquet")
+train = pd.read_parquet("panel_2023-01_2023-12.parquet")
+test = pd.read_parquet("panel_2024-01_2024-12.parquet")
 ```
+
+Each file takes about 4 GB of memory once loaded. On a smaller laptop, load only the columns you need: `pd.read_parquet(path, columns=["zone", "hour", "target_yellow", ...])`.
 
 ## What to predict
 
@@ -73,12 +82,43 @@ The lazy guess is "same as last week", which is `lag_168_yellow`. The project's 
 - **Exactly 1:** same error as the lazy guess, so the model added nothing.
 - **Above 1:** more error than just copying last week. A model that does worse than a free, no-effort guess isn't worth using.
 
-Both errors are measured on the same rows: on the validation months while tuning, and on the **2024 test data** for the final number we report. Never look at the 2024 score while choosing settings.
+Both errors are measured on the same rows: on the validation months while tuning, and on the **2024 test data** for the final number we report.
+
+## Training and testing
+
+| Fold | Train on | Check on |
+|---|---|---|
+| 1 | Jan-Jun 2023 | Jul 2023 |
+| 2 | Jan-Jul 2023 | Aug 2023 |
+| 3 | Jan-Aug 2023 | Sep 2023 |
+| 4 | Jan-Sep 2023 | Oct 2023 |
+| 5 | Jan-Oct 2023 | Nov 2023 |
+
+1. Pick each model's settings using the 5 folds above. Never shuffle rows randomly: that lets the future leak into training.
+2. Refit the chosen model once on **all of 2023**.
+3. Predict 2024 once and report that. Don't go back and change settings after seeing the 2024 score.
+
+Random forest's built-in "out-of-bag" score is not a valid check here. It holds out random hours, and a held-out 6pm row sits right next to the 5pm and 7pm rows it trained on. Use the folds.
+
+Optional extra: retrain month by month through 2024 (train through January to predict February, and so on). That's legitimate because it only uses the past, but report it separately from the main single-fit result.
 
 ## Good to know
 
-- **Blank cells:** `minutes_roll_3` and `mph_roll_3` are blank when a zone had no trips in the last 3 hours (common for quiet zones). XGBoost handles blanks on its own. For linear regression and Lasso, fill them first, e.g. with the zone's typical value.
+- **Blank cells:** only `minutes_roll_3` and `mph_roll_3` have them, when a zone had no trips in the last 3 hours, so there was no trip to time. Every other column is complete.
+
+  | Version | Rows blank (2023 / 2024) |
+  |---|---|
+  | `_yellow` | 51% / 40% |
+  | `_green` | 85% / 88% |
+  | `_fhvhv`, `_total` | 3% / 3% |
+
+  **Don't fill them with 0.** Zero minutes or zero mph would tell the model traffic did something impossible. Instead:
+  - **XGBoost:** leave them blank. It learns how to handle them.
+  - **Linear, Lasso, random forest:** fill with the median and add a 0/1 "was blank" column. `SimpleImputer(strategy="median", add_indicator=True)` inside a scikit-learn `Pipeline` does both.
+  - Work out the medians from the **training rows only**, then reuse those same numbers on validation and 2024 rows.
 - **Cleaning:** broken trip records were removed: wrong dates, trips that end before they start or last over 3 hours, and 0 or 100+ miles. That kept 97% of yellow trips.
-- **Speed:** random forest is slow on the full two years, so keep its settings search small.
+- **Daylight saving:** the 2am hour on the March switch is always 0, and 1am on the November switch holds two hours of trips. Leave those 2 hours a year out of error scoring.
+- **Checks passed:** every zone has every hour, last hour's count always matches the real previous hour (including across months and years), weather is complete, and monthly totals match the scale TLC publishes (about 3M yellow and 19-21M Uber/Lyft trips a month).
+- **Speed:** random forest is slow on millions of rows, so train it on a sample and keep its settings search small.
 
 Questions about any column: ask Stephen.
