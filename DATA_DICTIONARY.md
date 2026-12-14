@@ -72,10 +72,10 @@ Neighbors = zones whose borders touch (from the TLC zone shapefile). Zones that 
 |---|---|---|
 | `dropoffs_lag_1_<s>` | Trips that ended in this zone last hour | Dropping-off cars become available supply, and drop-offs signal activity |
 | `dropoffs_roll_3_<s>` | Mean drop-offs over the last 3 hours | Same, smoothed |
-| `minutes_roll_3_<s>` | Mean trip duration (minutes) for pickups in the last 3 hours | Congestion proxy |
-| `mph_roll_3_<s>` | Mean trip speed (mph) for pickups in the last 3 hours | Congestion proxy, less tied to trip length than duration |
+| `minutes_roll_3_<s>` | Mean trip duration (minutes) of trips from this zone that finished in the last 3 hours | Congestion proxy |
+| `mph_roll_3_<s>` | Mean trip speed (mph) of trips from this zone that finished in the last 3 hours | Congestion proxy, less tied to trip length than duration |
 
-**Blank values:** `minutes_roll_3` and `mph_roll_3` are blank when the zone had no trips in the last 3 hours (common for yellow and green outside Manhattan). XGBoost handles blanks natively. For linear models, fill them first (e.g. with the zone's median) and add a "was blank" flag.
+**Blank values:** `minutes_roll_3` and `mph_roll_3` are blank when no trip from the zone finished in the last 3 hours (common for yellow and green outside Manhattan). XGBoost handles blanks natively. For linear models, fill them first (e.g. with the zone's median) and add a "was blank" flag.
 
 ## Cleaning rules
 

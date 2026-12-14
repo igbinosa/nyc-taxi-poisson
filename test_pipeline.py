@@ -84,3 +84,10 @@ def test_holiday_flag():
     mlk = pd.Timestamp("2023-01-16")
     p = run([trip(1, 10, day=mlk)], day=mlk)
     assert p.loc[(1, mlk), "is_holiday"] == 1
+
+
+def test_trip_time_and_speed_count_only_finished_trips():
+    p = run([trip(1, 50, minutes=100)])  # starts 0:50, ends 2:30
+    assert pd.isna(at(p, 1, 2)["minutes_roll_3_yellow"])  # still on the road when hour 2 begins
+    assert at(p, 1, 3)["minutes_roll_3_yellow"] == 100
+    assert at(p, 1, 3)["mph_roll_3_yellow"] == 1.2  # 2 miles in 100 minutes

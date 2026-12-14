@@ -2,3 +2,5 @@ data/
 .venv/
 *.parquet
 .idea/workspace.xml
+.pytest_cache/
+__pycache__/

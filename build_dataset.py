@@ -64,7 +64,10 @@ def build_panel(con, zones, nbrs, weather, hist_start, start, end):
     con.execute(f"""
         CREATE OR REPLACE TABLE hourly AS
         WITH t AS (SELECT * FROM trips UNION ALL SELECT * REPLACE ('total' AS service) FROM trips),
-        pu AS (SELECT service, pu_zone AS zone, date_trunc('hour', pickup) AS hour, count(*) AS pickups,
+        pu AS (SELECT service, pu_zone AS zone, date_trunc('hour', pickup) AS hour, count(*) AS pickups
+               FROM t GROUP BY ALL),
+        -- duration and speed are only known once a trip ends, so they go in the dropoff hour
+        sp AS (SELECT service, pu_zone AS zone, date_trunc('hour', dropoff) AS hour,
                       avg(minutes) AS minutes, avg(miles / (minutes / 60)) AS mph
                FROM t GROUP BY ALL),
         dr AS (SELECT service, do_zone AS zone, date_trunc('hour', dropoff) AS hour, count(*) AS dropoffs
@@ -74,8 +77,9 @@ def build_panel(con, zones, nbrs, weather, hist_start, start, end):
                       generate_series(TIMESTAMP '{hist_start}', TIMESTAMP '{end}' - INTERVAL 1 HOUR,
                                       INTERVAL 1 HOUR) h(hour),
                       (SELECT unnest({SERVICES}) AS service) s)
-        SELECT g.*, coalesce(pu.pickups, 0) AS pickups, coalesce(dr.dropoffs, 0) AS dropoffs, pu.minutes, pu.mph
+        SELECT g.*, coalesce(pu.pickups, 0) AS pickups, coalesce(dr.dropoffs, 0) AS dropoffs, sp.minutes, sp.mph
         FROM grid g LEFT JOIN pu USING (service, zone, hour) LEFT JOIN dr USING (service, zone, hour)
+                    LEFT JOIN sp USING (service, zone, hour)
     """)
 
     # The grid has every hour, so "N rows back" means "N hours back". Every window ends 1 PRECEDING.

@@ -21,7 +21,7 @@ pip install duckdb pandas pyarrow geopandas holidays requests pytest scikit-lear
 brew install libomp                       # Mac only: XGBoost needs it
 python download.py 2022-12 2023-01        # month range, inclusive; ~1 GB
 python build_dataset.py 2023-01 2023-01   # panel months; needs the month before downloaded too
-pytest                                    # 7 tests on the pipeline logic
+pytest                                    # 8 tests on the pipeline logic
 ```
 
 Full project range (2023 for training and CV, 2024 for the final test):
