@@ -5,3 +5,4 @@ __pycache__/
 .vercel
 data/raw/
 *.parquet
+dashboard/public/
