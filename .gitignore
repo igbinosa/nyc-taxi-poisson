@@ -1,6 +1,7 @@
-data/
 .venv/
-*.parquet
-.idea/workspace.xml
+.idea/
 .pytest_cache/
 __pycache__/
+.vercel
+data/raw/
+*.parquet

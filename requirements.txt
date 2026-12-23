@@ -1,0 +1,9 @@
+duckdb
+pandas
+pyarrow
+geopandas
+holidays
+requests
+scikit-learn
+scipy
+pytest

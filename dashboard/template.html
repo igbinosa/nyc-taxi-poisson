@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taxi demand: data cleaning and Poisson results</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<style>
+:root{--fg:#1f1e1c;--muted:#6b6862;--bg:#faf9f6;--panel:#fff;--line:#e4e1da;--c0:#2f6fb0;--c1:#c9a24a;--warn:#c27a1a;--ref:#8a867e}
+@media (prefers-color-scheme:dark){:root{--fg:#ecebe8;--muted:#a19d95;--bg:#1c1b19;--panel:#262522;--line:#3a3834;--c0:#6ea8e0;--c1:#d8b866;--ref:#8a867e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.tx{max-width:1100px;margin:0 auto;padding:32px 20px 48px;display:grid;gap:28px}
+.tx-title{font:400 30px/1.2 Georgia,"Times New Roman",serif;margin:0}
+.tx-lede{margin:8px 0 0;color:var(--muted);max-width:72ch}
+.tx-by{font-size:13px;color:var(--muted);margin:6px 0 0}
+.tx-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
+.tx-card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px;min-width:0}
+.tx-big{display:block;margin-top:4px;font:400 28px/1.2 Georgia,serif;font-variant-numeric:tabular-nums}
+.tx-label,.tx-note{font-size:13px;color:var(--muted)}
+.tx-note{margin:8px 0 0}
+h2{font-size:18px;font-weight:600;margin:0 0 8px}
+h3{font-size:15px;font-weight:600;margin:0 0 2px}
+p{margin:0 0 8px}
+.tx-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.tx-steps{margin:0;padding-left:1.3em;display:grid;gap:4px}
+.tx-tools{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.tx-flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0 14px}
+.tx-flow div{border:1px solid var(--line);border-radius:8px;padding:10px}
+.tx-chart{position:relative;min-height:200px}
+.tx-chart svg{display:block}
+.tx-tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);box-shadow:0 4px 12px rgba(0,0,0,.15);border-radius:6px;padding:4px 8px;font-size:13px;white-space:nowrap;opacity:0}
+.tx-axis text,.tx-val,.tx-ref,.tx-lab{fill:var(--muted);font-size:12px}
+.tx-axis path,.tx-axis line{stroke:var(--line)}
+.tx-legend{display:flex;gap:16px;font-size:13px;color:var(--muted);margin-bottom:4px}
+.tx-sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.tx-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+thead th{font-weight:600;color:var(--muted);font-size:13px}
+tbody th{font-weight:400}
+.tx-defs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin:14px 0 0}
+.tx-defs dt{font-weight:600}
+.tx-defs dd{margin:0;color:var(--muted)}
+.tx-limits{border-left:3px solid var(--warn);padding:10px 14px;background:var(--panel);border-radius:8px;margin:0}
+</style>
+</head>
+<body>
+<div class="tx">
+<header>
+<h1 class="tx-title">Taxi demand: how I built the data and what the Poisson model found</h1>
+<p class="tx-lede">On 2024 data, the Poisson model's typical miss was <b id="lede-mae"></b> on the log scale, about <b id="lede-beat"></b>% smaller than guessing “same hour last week”.</p>
+<p class="tx-by">IEOR 4525 · The Overfitters · Data engineering and Poisson regression by Stephen Igbinosa</p>
+</header>
+
+<section class="tx-kpis">
+<div class="tx-card"><span class="tx-label">Rows in the 2024 panel (zone × hour)</span><span class="tx-big" id="k-rows"></span></div>
+<div class="tx-card"><span class="tx-label">Taxi zones</span><span class="tx-big" id="k-zones"></span></div>
+<div class="tx-card"><span class="tx-label">Columns per row</span><span class="tx-big" id="k-cols"></span></div>
+<div class="tx-card"><span class="tx-label">2024 MASE (under 1 beats last week)</span><span class="tx-big" id="k-mase"></span></div>
+<div class="tx-card"><span class="tx-label">Last-week guess MAE → model MAE</span><span class="tx-big"><span id="k-base"></span> → <span id="k-mae"></span></span></div>
+</section>
+
+<section class="tx-two">
+<div class="tx-card">
+<h2>1. How I cleaned and built the data</h2>
+<ol class="tx-steps">
+<li>Downloaded the raw NYC TLC trip files from December 2022, so January 2023 already has history to look back on.</li>
+<li>Dropped trips dated outside their file's month (e.g. 2008, 2099).</li>
+<li>Dropped trips whose drop-off is at or before the pickup, or that last over 3 hours.</li>
+<li>Dropped trips with zero or negative miles, or 100 miles or more.</li>
+<li>Dropped zones 264 and 265 (unknown or outside NYC).</li>
+<li>Counted pickups per zone per hour, then filled in every zone-hour: an hour with no trips is a real 0, not a blank.</li>
+<li>Added history: pickups 1, 2, 3, 24 and 168 hours back, 3- and 24-hour averages, the same hour over the last 4 weeks, trend, drop-offs, trip speed and duration. Every window ends 1 hour before the hour being predicted.</li>
+<li>Added the previous hour's weather, a New York holiday flag, and demand in neighboring zones (zones whose borders touch on the TLC zone map).</li>
+<li>Blanks (mostly at the very start of the history) were filled with the median and flagged with a “was missing” column.</li>
+</ol>
+</div>
+<div class="tx-card">
+<h2>The leak we caught</h2>
+<p>Leakage means the model sees something it would not know yet at forecast time.</p>
+<p>Example: a trip runs from 12:50 to 2:30, so it takes 100 minutes. We only know that at 2:30. The first version filed its duration under the pickup hour, so the 2:00 forecast “saw” a trip that had not finished.</p>
+<p><b>Fix:</b> trip time and speed are now filed by drop-off hour. At the 2:00 forecast the trip is invisible; at 3:00 it shows up as 100 minutes.</p>
+<p class="tx-note">A test (test_trip_time_and_speed_count_only_finished_trips) breaks if this ever comes back. The panels were rebuilt after the fix.</p>
+</div>
+</section>
+
+<section class="tx-two">
+<div class="tx-card">
+<h2>2. Tools: building the dataset</h2>
+<ul class="tx-tools">
+<li><b>requests</b> - downloads the TLC trip files and Open-Meteo weather</li>
+<li><b>DuckDB</b> - SQL over the raw trips: cleaning, hourly counts, lags and averages</li>
+<li><b>pandas</b> - handles the tables in Python</li>
+<li><b>geopandas</b> - reads the TLC zone map and finds which zones share a border</li>
+<li><b>holidays</b> - New York public holidays</li>
+</ul>
+</div>
+<div class="tx-card">
+<h2>Tools: the Poisson model</h2>
+<ul class="tx-tools">
+<li><b>scikit-learn</b> - the Poisson regression, plus one-hot encoding, scaling and filling blanks</li>
+<li><b>NumPy</b> - the math on predictions and errors</li>
+<li><b>SciPy</b> - turns each predicted average into a median count</li>
+</ul>
+</div>
+</section>
+
+<section class="tx-card">
+<h2>3. Why I forecast the median, not the average</h2>
+<p>The model's raw output is an average count. In a quiet zone the average might be 0.7 pickups, yet most hours have 0. We are graded on the size of each miss, and the median is the guess that keeps those misses smallest. On the 2023 validation months, the median beat the average every time.</p>
+<div class="tx-legend"><span><span class="tx-sw" style="background:var(--c0)"></span>Median forecast</span><span><span class="tx-sw" style="background:var(--c1)"></span>Average forecast</span></div>
+<div class="tx-chart" id="cv-chart"></div>
+<p class="tx-note">MASE per validation month (yellow-only model). Lower is better; the dashed line at 1.0 is the last-week guess.</p>
+</section>
+
+<section class="tx-card">
+<h2>4. Results on 2024 (log scale)</h2>
+<div class="tx-flow">
+<div><h3>1. Guess</h3><span class="tx-label">The median count for each zone-hour</span></div>
+<div><h3>2. Miss</h3><span class="tx-label">Gap between guess and actual, after log(1 + count)</span></div>
+<div><h3>3. Grade</h3><span class="tx-label">Average all the misses = MAE</span></div>
+<div><h3>4. Compare</h3><span class="tx-label">Divide by the last-week guess's MAE = MASE</span></div>
+</div>
+<div class="tx-wrap"><table>
+<thead><tr><th>Version</th><th>MAE</th><th>RMSE</th><th>MASE</th><th>Validation MASE</th><th>Train time (s)</th></tr></thead>
+<tbody id="results-rows"></tbody>
+</table></div>
+<dl class="tx-defs">
+<div><dt>MAE</dt><dd>Average size of a miss.</dd></div>
+<div><dt>RMSE</dt><dd>Like MAE, but big misses count extra.</dd></div>
+<div><dt>MASE</dt><dd>Our MAE ÷ the last-week guess's MAE. Under 1 means we beat it.</dd></div>
+<div><dt>Validation MASE</dt><dd>Same score on 2023 months (Jul to Nov), used to pick settings.</dd></div>
+</dl>
+<p class="tx-note">Adding green-taxi and Uber/Lyft history cut the miss by only <b id="uber-gain"></b>% and took <b id="slowdown"></b>× longer to train.</p>
+</section>
+
+<section class="tx-card">
+<h2>5. By borough</h2>
+<p>Hardest: <b id="hard"></b> (MASE <b id="hard-v"></b>). Easiest: <b id="easy"></b> (MASE <b id="easy-v"></b>). Every borough beats the last-week guess.</p>
+<div class="tx-chart" id="boro-chart"></div>
+<p class="tx-note">Staten Island almost never has a yellow pickup, so guessing 0 is nearly always right. Brooklyn has many mid-sized, irregular zones, which are the hardest to call.</p>
+<div class="tx-wrap"><table>
+<thead><tr><th>Borough</th><th>Model miss</th><th>Last-week miss</th><th>MASE</th></tr></thead>
+<tbody id="boro-rows"></tbody>
+</table></div>
+<p class="tx-note">Yellow-only model, 2024, log scale.</p>
+</section>
+
+<p class="tx-limits"><b>Limits:</b> it predicts recorded pickups, not true demand; it is scored on the log scale only; and it forecasts 1 hour ahead with settings frozen from 2023.</p>
+<p class="tx-note">Source: poisson_results.csv, poisson_cv.csv and poisson_log.txt from poisson.py; panel sizes from the 2023/2024 panel files.</p>
+</div>
+
+<script>
+const DATA = __DATA__;
+const $ = (id) => document.getElementById(id);
+const f3 = (v) => (+v).toFixed(3);
+const yel = DATA.results.find((r) => r.features === 'yellow_only');
+const all = DATA.results.find((r) => r.features === 'all_services');
+const p24 = DATA.panel.find((r) => r.panel === '2024');
+const boros = DATA.boroughs.filter((r) => r.features === 'yellow_only').sort((a, b) => b.MASE - a.MASE);
+
+$('lede-mae').textContent = f3(yel.MAE);
+$('lede-beat').textContent = Math.round((1 - yel.MASE) * 100);
+$('k-rows').textContent = d3.format(',')(p24.rows);
+$('k-zones').textContent = p24.rows / 8784; // 8,784 hours in 2024
+$('k-cols').textContent = p24.columns;
+$('k-mase').textContent = f3(yel.MASE);
+$('k-base').textContent = f3(yel.MAE / yel.MASE);
+$('k-mae').textContent = f3(yel.MAE);
+$('uber-gain').textContent = ((yel.MAE - all.MAE) / yel.MAE * 100).toFixed(2);
+$('slowdown').textContent = (all.train_s / yel.train_s).toFixed(1);
+$('hard').textContent = boros[0].borough; $('hard-v').textContent = f3(boros[0].MASE);
+$('easy').textContent = boros.at(-1).borough; $('easy-v').textContent = f3(boros.at(-1).MASE);
+
+const NAMES = {yellow_only: 'Yellow taxi history only', all_services: 'Plus green + Uber/Lyft history'};
+function rows(tb, list, cells) {
+  tb.replaceChildren(...list.map((r) => {
+    const tr = document.createElement('tr');
+    cells(r).forEach((c, i) => { const td = document.createElement(i ? 'td' : 'th'); td.textContent = c; tr.append(td); });
+    return tr;
+  }));
+}
+rows($('results-rows'), DATA.results, (r) => [NAMES[r.features], f3(r.MAE), f3(r.RMSE), f3(r.MASE), f3(r.cv_MASE), r.train_s]);
+rows($('boro-rows'), boros, (r) => [r.borough, f3(r.abs_err), f3(r.base_err), f3(r.MASE)]);
+
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v);
+function tipFor(el, W) {
+  const tip = d3.select(el).append('div').attr('class', 'tx-tip');
+  return {
+    show(ev, t) { const [x, y] = d3.pointer(ev, el); tip.text(t).style('opacity', 1).style('left', Math.max(0, Math.min(x + 12, W - 220)) + 'px').style('top', Math.max(0, y - 36) + 'px'); },
+    hide() { tip.style('opacity', 0); },
+  };
+}
+
+function cvChart() {
+  const el = $('cv-chart'); el.replaceChildren();
+  const MONTHS = {7: 'Jul', 8: 'Aug', 9: 'Sep', 10: 'Oct', 11: 'Nov'};
+  const keys = ['median', 'mean'];
+  const data = DATA.cv.filter((r) => r.features === 'yellow_only' && r.alpha === 0.0001 && keys.includes(r.forecast));
+  const W = el.clientWidth, H = 260, m = {t: 22, r: 8, b: 26, l: 32};
+  const x0 = d3.scaleBand().domain(Object.keys(MONTHS)).range([m.l, W - m.r]).padding(0.25);
+  const x1 = d3.scaleBand().domain(keys).range([0, x0.bandwidth()]).padding(0.08);
+  const y = d3.scaleLinear().domain([0, Math.max(1.15, d3.max(data, (r) => r.MASE) * 1.1)]).range([H - m.b, m.t]);
+  const color = {median: css('--c0'), mean: css('--c1')};
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', 'Validation MASE by month: the median forecast is lower than the average forecast every month.');
+  svg.append('g').attr('class', 'tx-axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x0).tickFormat((k) => MONTHS[k]).tickSizeOuter(0));
+  svg.append('g').attr('class', 'tx-axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format('.1f')).tickSizeOuter(0));
+  svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(1)).attr('y2', y(1)).attr('stroke', css('--ref')).attr('stroke-dasharray', '4 3');
+  svg.append('text').attr('class', 'tx-ref').attr('x', W - m.r).attr('y', m.t - 8).attr('text-anchor', 'end').text('dashed line = last-week guess (1.0)');
+  const tip = tipFor(el, W), bw = x1.bandwidth();
+  data.forEach((r) => {
+    const x = x0(String(r.val_month)) + x1(r.forecast);
+    svg.append('rect').attr('x', x).attr('y', y(r.MASE)).attr('width', bw).attr('height', y(0) - y(r.MASE)).attr('rx', 2).attr('fill', color[r.forecast])
+      .on('pointerenter pointermove', (ev) => tip.show(ev, `${MONTHS[r.val_month]}, ${r.forecast === 'mean' ? 'average' : 'median'}: MASE ${f3(r.MASE)}`))
+      .on('pointerleave', () => tip.hide());
+    if (bw >= 22) svg.append('text').attr('class', 'tx-val').attr('x', x + bw / 2).attr('y', y(r.MASE) - 4).attr('text-anchor', 'middle').text(r.MASE.toFixed(2));
+  });
+}
+
+function boroChart() {
+  const el = $('boro-chart'); el.replaceChildren();
+  const W = el.clientWidth, bh = 32, m = {t: 18, r: 44, b: 4};
+  const H = m.t + boros.length * bh + m.b;
+  const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', 'MASE by borough; every borough is below 1.');
+  const labs = svg.append('g').selectAll('text').data(boros).join('text').attr('class', 'tx-lab').text((r) => r.borough);
+  const ml = d3.max(labs.nodes(), (n) => n.getComputedTextLength()) + 10;
+  const x = d3.scaleLinear().domain([0, Math.max(1.05, d3.max(boros, (r) => r.MASE))]).range([ml, W - m.r]);
+  const yb = (i) => m.t + i * bh;
+  labs.attr('x', ml - 8).attr('y', (r, i) => yb(i) + bh / 2).attr('dy', '0.35em').attr('text-anchor', 'end');
+  const tip = tipFor(el, W);
+  boros.forEach((r, i) => {
+    svg.append('rect').attr('x', ml).attr('y', yb(i) + 5).attr('width', Math.max(1, x(r.MASE) - ml)).attr('height', bh - 10).attr('rx', 2).attr('fill', css('--c0'))
+      .on('pointerenter pointermove', (ev) => tip.show(ev, `${r.borough}: model miss ${f3(r.abs_err)}, last-week miss ${f3(r.base_err)}`))
+      .on('pointerleave', () => tip.hide());
+    svg.append('text').attr('class', 'tx-val').attr('x', x(r.MASE) + 4).attr('y', yb(i) + bh / 2).attr('dy', '0.35em').text(r.MASE.toFixed(2));
+  });
+  svg.append('line').attr('x1', x(1)).attr('x2', x(1)).attr('y1', m.t - 4).attr('y2', H - m.b).attr('stroke', css('--ref')).attr('stroke-dasharray', '4 3');
+  svg.append('text').attr('class', 'tx-ref').attr('x', x(1)).attr('y', m.t - 6).attr('text-anchor', 'end').text('last-week guess = 1.0');
+}
+
+const draw = () => { cvChart(); boroChart(); };
+draw();
+let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(draw, 150); });
+</script>
+</body>
+</html>

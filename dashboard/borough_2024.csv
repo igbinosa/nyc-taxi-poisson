@@ -1,0 +1,13 @@
+features,borough,abs_err,base_err,MASE
+yellow_only,Bronx,0.170,0.226,0.749
+yellow_only,Brooklyn,0.297,0.363,0.818
+yellow_only,EWR,0.093,0.146,0.636
+yellow_only,Manhattan,0.236,0.323,0.732
+yellow_only,Queens,0.228,0.298,0.767
+yellow_only,Staten Island,0.006,0.011,0.540
+all_services,Bronx,0.169,0.226,0.748
+all_services,Brooklyn,0.295,0.363,0.812
+all_services,EWR,0.093,0.146,0.641
+all_services,Manhattan,0.233,0.323,0.721
+all_services,Queens,0.227,0.298,0.762
+all_services,Staten Island,0.006,0.011,0.540
